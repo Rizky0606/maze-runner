@@ -8,6 +8,7 @@ import { performRaycast } from './Raycast'
 import { KEYS } from '@constants/keys.constants'
 import { WEAPONS } from '@constants/game.constants'
 import MuzzleFlash from './MuzzleFlash'
+import { ImpactParticles, type ImpactParticlesRef } from './ImpactParticles'
 
 // ============================================================
 // WEAPON MANAGER — Handles shooting, reloading, and weapon logic
@@ -26,6 +27,7 @@ export default function WeaponManager() {
   const flashRef = useRef(false)
   const reloadElapsed = useRef(0)
   const isReloadingRef = useRef(false)
+  const impactsRef = useRef<ImpactParticlesRef>(null)
 
   const handleShoot = useCallback(() => {
     if (phase !== 'playing') return
@@ -54,11 +56,15 @@ export default function WeaponManager() {
     let hitAny = false
     for (let i = 0; i < pellets; i++) {
       const hit = performRaycast(camera, scene, def.spread)
-      if (hit?.enemyId) {
-        hitAny = true
-        const damage = Math.round((def.damage / pellets) * damageMultiplier)
-        damageEnemy(hit.enemyId, damage)
-        addScore(damage)
+      if (hit) {
+        if (hit.enemyId) {
+          hitAny = true
+          const damage = Math.round((def.damage / pellets) * damageMultiplier)
+          damageEnemy(hit.enemyId, damage)
+          addScore(damage)
+        }
+        // Spawn impact particles at hit location
+        impactsRef.current?.spawn(hit.point, hit.normal)
       }
     }
 
@@ -132,5 +138,10 @@ export default function WeaponManager() {
     }
   })
 
-  return <MuzzleFlash visible={flashRef.current} />
+  return (
+    <>
+      <MuzzleFlash visible={flashRef.current} />
+      <ImpactParticles ref={impactsRef} />
+    </>
+  )
 }

@@ -9,24 +9,24 @@ import { usePlayerInput } from './usePlayerInput'
 import { useHeadBob } from './useHeadBob'
 import { useCameraShake } from './useCameraShake'
 import { resolveCollision } from '@/game/maze/MazeCollider'
-import { PLAYER, CAMERA } from '@constants/game.constants'
-import { MAZE_GLB } from '@/game/maze/MazeGLBConfig'
+import { PLAYER, CAMERA, MAZE } from '@constants/game.constants'
 import { threeToVec3 } from '@/utils/math.utils'
+
+import type { MazeData } from '@/types/game.types'
 
 // ============================================================
 // CAMERA RIG — First-person camera controller
 // ============================================================
 
 interface CameraRigProps {
-  mazeRows: number
-  mazeCols: number
+  mazeData: MazeData
 }
 
 const _forward = new THREE.Vector3()
 const _right = new THREE.Vector3()
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ')
 
-export default function CameraRig({ mazeRows, mazeCols }: CameraRigProps) {
+export default function CameraRig({ mazeData }: CameraRigProps) {
   const { camera } = useThree()
   const { setPosition, setSprinting, setGrounded, isAlive } = usePlayerStore()
   const { phase } = useGameStore()
@@ -37,11 +37,14 @@ export default function CameraRig({ mazeRows, mazeCols }: CameraRigProps) {
   const { update: updateBob } = useHeadBob()
   const { update: updateShake, addTrauma } = useCameraShake()
 
-  const positionRef = useRef(new THREE.Vector3(
-    MAZE_GLB.PLAYER_SPAWN.x,
-    MAZE_GLB.PLAYER_SPAWN.y,
-    MAZE_GLB.PLAYER_SPAWN.z
-  ))
+  // Calculate start cell world position
+  const C = MAZE.CELL_SIZE
+  const offsetX = -(mazeData.cols * C) / 2
+  const offsetZ = -(mazeData.rows * C) / 2
+  const startX = offsetX + mazeData.startCell.col * C + C / 2
+  const startZ = offsetZ + mazeData.startCell.row * C + C / 2
+
+  const positionRef = useRef(new THREE.Vector3(startX, PLAYER.SPAWN_Y, startZ))
   const velocityRef = useRef(new THREE.Vector3())
   const yawRef = useRef(0)
   const pitchRef = useRef(0)
@@ -116,15 +119,6 @@ export default function CameraRig({ mazeRows, mazeCols }: CameraRigProps) {
       newPos.y = PLAYER.SPAWN_Y
       velocityRef.current.y = 0
       isGroundedRef.current = true
-    }
-
-    // Boundary clamp — circular maze outer wall
-    const BOUND = MAZE_GLB.OUTER_RADIUS - PLAYER.RADIUS
-    const distFromCenter = Math.sqrt(newPos.x * newPos.x + newPos.z * newPos.z)
-    if (distFromCenter > BOUND) {
-      const angle = Math.atan2(newPos.z, newPos.x)
-      newPos.x = Math.cos(angle) * BOUND
-      newPos.z = Math.sin(angle) * BOUND
     }
 
     positionRef.current.copy(newPos)

@@ -1,19 +1,20 @@
 import CameraRig from './CameraRig'
 import WeaponManager from '@/game/weapons/WeaponManager'
 
+import type { MazeData } from '@/types/game.types'
+
 interface PlayerProps {
-  mazeRows: number
-  mazeCols: number
+  mazeData: MazeData
 }
 
 // ============================================================
 // PLAYER — Composes all player subsystems
 // ============================================================
 
-export default function Player({ mazeRows, mazeCols }: PlayerProps) {
+export default function Player({ mazeData }: PlayerProps) {
   return (
     <>
-      <CameraRig mazeRows={mazeRows} mazeCols={mazeCols} />
+      <CameraRig mazeData={mazeData} />
       <WeaponManager />
     </>
   )

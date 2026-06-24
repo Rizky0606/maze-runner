@@ -1,43 +1,43 @@
-import { Suspense, useEffect, useRef, useCallback } from 'react'
+import { Suspense, useEffect, useRef, useMemo } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { Stars } from '@react-three/drei'
 import * as THREE from 'three'
 import { useGameStore } from '@/stores/useGameStore'
 import { usePlayerStore } from '@/stores/usePlayerStore'
 import { useInventoryStore } from '@/stores/useInventoryStore'
-import MazeGLB from '@/game/maze/MazeGLB'
+import MazeRenderer from '@/game/maze/MazeRenderer'
+import { MazeGenerator } from '@/game/maze/MazeGenerator'
 import Player from '@/game/player/Player'
 import SpawnManager from '@/game/enemies/SpawnManager'
 import LootSystem from '@/game/systems/LootSystem'
 import Pickup from '@/game/inventory/Pickup'
 import HUD from '@/components/hud/HUD'
 import PauseMenu from '@/components/menus/PauseMenu'
-import { CAMERA, LIGHTING } from '@constants/game.constants'
-import { MAZE_GLB } from '@/game/maze/MazeGLBConfig'
+import { CAMERA, MAZE } from '@constants/game.constants'
 import { AudioManager } from '@/game/audio/AudioManager'
 import type { MazeData } from '@/types/game.types'
 
 // ============================================================
-// GAME PAGE — Uses real maze.glb from public/
+// GAME PAGE — Procedurally generated maze
 // ============================================================
 
-// Minimal stub MazeData for HUD/minimap (no grid cells needed)
-const STUB_MAZE_DATA: MazeData = {
-  cols: 40,
-  rows: 40,
-  cells: [] as MazeData['cells'],
-  startCell: { col: 20, row: 20 },
-  exitCell: { col: 38, row: 20 },
-  keyCell: { col: 8, row: 8 },
-  checkpointCells: [],
+function cellToWorld(col: number, row: number, mazeData: MazeData) {
+  const C = MAZE.CELL_SIZE
+  const offsetX = -(mazeData.cols * C) / 2
+  const offsetZ = -(mazeData.rows * C) / 2
+  return new THREE.Vector3(
+    offsetX + col * C + C / 2,
+    0,
+    offsetZ + row * C + C / 2
+  )
 }
 
-const WALL_H = MAZE_GLB.WALL_HEIGHT
+const WALL_H = MAZE.WALL_HEIGHT
 
 // ============================================================
 // EXIT GATE — World-space glowing gate
 // ============================================================
-function ExitGateWorld() {
+function ExitGateWorld({ mazeData }: { mazeData: MazeData }) {
   const isUnlocked = useGameStore((s) => s.isExitUnlocked)
   const hasExitKey = useInventoryStore((s) => s.hasExitKey)
   const { unlockExit, setPhase } = useGameStore()
@@ -45,6 +45,8 @@ function ExitGateWorld() {
   const meshRef = useRef<THREE.Mesh>(null)
   const lightRef = useRef<THREE.PointLight>(null)
   const timeRef = useRef(0)
+
+  const pos = useMemo(() => cellToWorld(mazeData.exitCell.col, mazeData.exitCell.row, mazeData), [mazeData])
 
   useFrame((_, delta) => {
     timeRef.current += delta
@@ -60,8 +62,8 @@ function ExitGateWorld() {
     }
 
     // Auto-unlock when player arrives with key
-    const dx = playerPos.x - 65
-    const dz = playerPos.z - 0
+    const dx = playerPos.x - pos.x
+    const dz = playerPos.z - pos.z
     const dist = Math.sqrt(dx * dx + dz * dz)
     if (dist < 4 && hasExitKey && !isUnlocked) unlockExit()
     if (dist < 3 && isUnlocked) setPhase('victory')
@@ -73,16 +75,16 @@ function ExitGateWorld() {
   }
 
   return (
-    <group position={[65, 0, 0]} onClick={handleClick}>
+    <group position={[pos.x, pos.y, pos.z]} onClick={handleClick}>
       {/* Gate frame */}
       <mesh position={[0, WALL_H / 2, 0]} castShadow>
-        <boxGeometry args={[8, WALL_H, 0.6]} />
+        <boxGeometry args={[MAZE.CELL_SIZE, WALL_H, 0.6]} />
         <meshStandardMaterial color="#1a0a30" metalness={0.8} roughness={0.2} />
       </mesh>
 
       {/* Glowing portal */}
       <mesh ref={meshRef} position={[0, WALL_H / 2, 0]}>
-        <planeGeometry args={[6.5, WALL_H * 0.85]} />
+        <planeGeometry args={[MAZE.CELL_SIZE * 0.8, WALL_H * 0.85]} />
         <meshStandardMaterial
           emissive="#ff8800"
           emissiveIntensity={0.5}
@@ -116,13 +118,15 @@ function ExitGateWorld() {
 // ============================================================
 // EXIT KEY — World-space floating gold key
 // ============================================================
-function ExitKeyWorld() {
+function ExitKeyWorld({ mazeData }: { mazeData: MazeData }) {
   const hasExitKey = useInventoryStore((s) => s.hasExitKey)
   const pickupFromInventory = useInventoryStore((s) => s.pickupExitKey)
   const pickupFromGame = useGameStore((s) => s.pickupExitKey)
   const playerPos = usePlayerStore((s) => s.position)
   const meshRef = useRef<THREE.Group>(null)
   const timeRef = useRef(0)
+
+  const pos = useMemo(() => cellToWorld(mazeData.keyCell.col, mazeData.keyCell.row, mazeData), [mazeData])
 
   useFrame((_, delta) => {
     if (hasExitKey) return
@@ -133,8 +137,8 @@ function ExitKeyWorld() {
     }
 
     // Auto-collect when player walks near the key
-    const dx = playerPos.x - (-30)
-    const dz = playerPos.z - 50
+    const dx = playerPos.x - pos.x
+    const dz = playerPos.z - pos.z
     if (Math.sqrt(dx * dx + dz * dz) < 2.5) {
       pickupFromInventory()
       pickupFromGame()
@@ -149,7 +153,7 @@ function ExitKeyWorld() {
   }
 
   return (
-    <group ref={meshRef} position={[-30, 2, 50]} onClick={handleCollect}>
+    <group ref={meshRef} position={[pos.x, pos.y + 2, pos.z]} onClick={handleCollect}>
       <mesh>
         <cylinderGeometry args={[0.3, 0.3, 1, 8]} />
         <meshStandardMaterial
@@ -178,7 +182,7 @@ function ExitKeyWorld() {
 // ============================================================
 // SCENE — All 3D content
 // ============================================================
-function Scene() {
+function Scene({ mazeData }: { mazeData: MazeData }) {
   const { phase, lootDrops } = useGameStore()
   const { isAlive } = usePlayerStore()
 
@@ -190,18 +194,15 @@ function Scene() {
     }
   }, [isAlive])
 
-  const handleMeshReady = useCallback((meshes: THREE.Mesh[]) => {
-    console.log(`[MazeGLB] ${meshes.length} meshes loaded`)
-  }, [])
-
   return (
     <>
-      {/* Lighting - Softer twilight colors to prevent eye strain */}
-      <ambientLight intensity={0.7} color="#64748b" />
+      {/* Lighting - Boosted heavily to illuminate deep corridors */}
+      <ambientLight intensity={3.5} color="#cbd5e1" />
+      <hemisphereLight args={['#94a3b8', '#0f172a', 2.0]} />
       <directionalLight
         position={[20, 60, 20]}
-        intensity={0.6}
-        color="#94a3b8"
+        intensity={1.5}
+        color="#ffffff"
         castShadow
         shadow-mapSize={[2048, 2048]}
         shadow-camera-near={0.5}
@@ -223,18 +224,18 @@ function Scene() {
       <fog attach="fog" args={['#0f172a', 15, 120]} />
       <Stars radius={100} depth={50} count={3000} factor={4} fade speed={1} />
 
-      {/* ── Real Maze Asset ── */}
-      <MazeGLB onMeshReady={handleMeshReady} />
+      {/* ── Procedural Maze ── */}
+      <MazeRenderer mazeData={mazeData} />
 
       {/* Exit Gate & Key in world space */}
-      <ExitGateWorld />
-      <ExitKeyWorld />
+      <ExitGateWorld mazeData={mazeData} />
+      <ExitKeyWorld mazeData={mazeData} />
 
       {/* Player (camera driven) */}
-      <Player mazeRows={140} mazeCols={140} />
+      <Player mazeData={mazeData} />
 
       {/* Enemies */}
-      {phase === 'playing' && <SpawnManager />}
+      {phase === 'playing' && <SpawnManager mazeData={mazeData} />}
 
       {/* Loot drops */}
       {lootDrops.map((drop) =>
@@ -254,6 +255,9 @@ export default function GamePage() {
   const canvasRef = useRef<HTMLDivElement>(null)
   const { phase } = useGameStore()
 
+  // Generate MazeData once on mount
+  const mazeData = useMemo(() => new MazeGenerator(21, 21).generate(), [])
+
   useEffect(() => {
     AudioManager.startAmbient()
   }, [])
@@ -264,6 +268,8 @@ export default function GamePage() {
     }
   }
 
+  const spawnWorld = cellToWorld(mazeData.startCell.col, mazeData.startCell.row, mazeData)
+
   return (
     <div ref={canvasRef} className="fixed inset-0 bg-black" onClick={handleCanvasClick}>
       <Canvas
@@ -273,22 +279,23 @@ export default function GamePage() {
           near: CAMERA.NEAR,
           far: CAMERA.FAR,
           position: [
-            MAZE_GLB.PLAYER_SPAWN.x,
-            MAZE_GLB.PLAYER_SPAWN.y + MAZE_GLB.EYE_HEIGHT,
-            MAZE_GLB.PLAYER_SPAWN.z,
+            spawnWorld.x,
+            1.8 + 0.8, // PLAYER_SPAWN.y + EYE_HEIGHT
+            spawnWorld.z,
           ],
         }}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
         shadows
         dpr={[1, 1.5]}
       >
+        <color attach="background" args={['#0f172a']} />
         <Suspense fallback={null}>
-          <Scene />
+          <Scene mazeData={mazeData} />
         </Suspense>
       </Canvas>
 
       {/* 2D UI layer */}
-      {phase === 'playing' && <HUD mazeData={STUB_MAZE_DATA} />}
+      {phase === 'playing' && <HUD mazeData={mazeData} />}
       <PauseMenu />
     </div>
   )

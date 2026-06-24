@@ -1,12 +1,14 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { useFrame } from '@react-three/fiber'
 import { MAZE } from '@constants/game.constants'
 import type { MazeData } from '@/types/game.types'
+import { mazeColliders } from './MazeCollider'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 interface MazeRendererProps {
   mazeData: MazeData
-  onMeshReady?: (mesh: THREE.Mesh) => void
+  onMeshReady?: (meshes: THREE.Mesh[]) => void
 }
 
 // ============================================================
@@ -80,33 +82,68 @@ export default function MazeRenderer({ mazeData, onMeshReady }: MazeRendererProp
     }
   }, [mazeData])
 
+  // Build physical colliders for raycasting and player collision
+  useEffect(() => {
+    mazeColliders.length = 0
+    
+    // Instead of 900 individual meshes, we merge them into ONE giant geometry
+    // This makes BVH shapecast O(log N) instead of O(N) and stops the framerate drops!
+    const geometries: THREE.BufferGeometry[] = []
+    const boxGeom = new THREE.BoxGeometry(1, 1, 1)
+
+    wallMatrices.forEach(matrix => {
+      const g = boxGeom.clone()
+      g.applyMatrix4(matrix)
+      geometries.push(g)
+    })
+
+    const mergedGeom = mergeGeometries(geometries)
+    mergedGeom.computeBoundsTree()
+
+    const mat = new THREE.MeshBasicMaterial()
+    const mergedMesh = new THREE.Mesh(mergedGeom, mat)
+    mergedMesh.updateMatrixWorld()
+
+    mazeColliders.push(mergedMesh)
+    onMeshReady?.(mazeColliders)
+
+    return () => {
+      mazeColliders.length = 0
+      mergedGeom.dispose()
+      mat.dispose()
+      boxGeom.dispose()
+    }
+  }, [wallMatrices, onMeshReady])
+
+
   // Apply instanced matrices once
-  useFrame(() => {
+  useEffect(() => {
     const mesh = wallMeshRef.current
     if (!mesh) return
     wallMatrices.forEach((m, i) => {
       mesh.setMatrixAt(i, m)
     })
     mesh.instanceMatrix.needsUpdate = true
-  }, -1)
+  }, [wallMatrices])
+
+  const wallGeom = useMemo(() => new THREE.BoxGeometry(1, 1, 1), [])
+  const wallMat = useMemo(() => new THREE.MeshStandardMaterial({
+    color: '#3a3a5a', // Brighter base color
+    emissive: '#0a0a14', // Subtle glow so it's never completely black
+    roughness: 0.8,
+    metalness: 0.2,
+  }), [])
 
   return (
     <group name="maze">
       {/* Walls */}
       <instancedMesh
         ref={wallMeshRef}
-        args={[undefined, undefined, wallMatrices.length]}
+        args={[wallGeom, wallMat, wallMatrices.length]}
         castShadow
         receiveShadow
-      >
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial
-          color="#1a1a2e"
-          roughness={0.9}
-          metalness={0.1}
-          envMapIntensity={0.3}
-        />
-      </instancedMesh>
+        frustumCulled={false}
+      />
 
       {/* Floor */}
       <mesh
@@ -126,7 +163,7 @@ export default function MazeRenderer({ mazeData, onMeshReady }: MazeRendererProp
           color="#0a0a14"
           roughness={1}
           metalness={0}
-          side={THREE.BackSide}
+          side={THREE.FrontSide} // Fixed side so it's visible from below
         />
       </mesh>
     </group>

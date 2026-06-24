@@ -5,10 +5,10 @@ import { usePlayerStore } from '@/stores/usePlayerStore'
 import { useGameStore } from '@/stores/useGameStore'
 import EnemyBase from './EnemyBase'
 import { SPAWN, DIFFICULTY } from '@constants/game.constants'
-import type { EnemyType } from '@/types/game.types'
 import { distance2D, secureRandom } from '@/utils/math.utils'
-import { MAZE_GLB } from '@/game/maze/MazeGLBConfig'
 import * as THREE from 'three'
+import { MAZE } from '@constants/game.constants'
+import type { MazeData, EnemyType } from '@/types/game.types'
 import { isSpaceClear } from '@/game/maze/MazeCollider'
 
 const ENEMY_TYPES: EnemyType[] = ['walker', 'runner', 'tank']
@@ -28,7 +28,11 @@ function weightedPick(types: EnemyType[], weights: number[]): EnemyType {
 // SPAWN MANAGER — Dynamically spawns enemies within rules
 // ============================================================
 
-export default function SpawnManager() {
+interface SpawnManagerProps {
+  mazeData: MazeData
+}
+
+export default function SpawnManager({ mazeData }: SpawnManagerProps) {
   const { spawnEnemy, scaleDifficulty, getAliveCount, enemies } = useEnemyStore()
   const { position: playerPos } = usePlayerStore()
   const { phase } = useGameStore()
@@ -44,13 +48,13 @@ export default function SpawnManager() {
     initialSpawnDone.current = true
 
     for (let i = 0; i < SPAWN.INITIAL_SPAWN_COUNT; i++) {
-      const pos = findSpawnPosition(playerPos.x, playerPos.z, 25)
+      const pos = findSpawnPosition(playerPos.x, playerPos.z, 25, mazeData)
       if (pos) {
         const type = weightedPick(ENEMY_TYPES, ENEMY_WEIGHTS)
         spawnEnemy(type, { x: pos.x, y: 0, z: pos.z })
       }
     }
-  }, [phase, playerPos, spawnEnemy])
+  }, [phase, playerPos, spawnEnemy, mazeData])
 
   useFrame((_, delta) => {
     if (phase !== 'playing') return
@@ -74,7 +78,7 @@ export default function SpawnManager() {
       const alive = getAliveCount()
 
       if (alive < SPAWN.MAX_ACTIVE_ENEMIES) {
-        const pos = findSpawnPosition(playerPos.x, playerPos.z, SPAWN.MIN_DISTANCE_FROM_PLAYER)
+        const pos = findSpawnPosition(playerPos.x, playerPos.z, SPAWN.MIN_DISTANCE_FROM_PLAYER, mazeData)
         if (pos) {
           const type = weightedPick(ENEMY_TYPES, ENEMY_WEIGHTS)
           spawnEnemy(type, { x: pos.x, y: 0, z: pos.z })
@@ -95,16 +99,20 @@ export default function SpawnManager() {
 function findSpawnPosition(
   px: number,
   pz: number,
-  minDist: number
+  minDist: number,
+  mazeData: MazeData
 ): { x: number; z: number } | null {
-  const MIN_R = MAZE_GLB.MIN_ENEMY_SPAWN_RADIUS
-  const MAX_R = MAZE_GLB.MAX_ENEMY_SPAWN_RADIUS
+  const C = MAZE.CELL_SIZE
+  const offsetX = -(mazeData.cols * C) / 2
+  const offsetZ = -(mazeData.rows * C) / 2
 
   for (let attempt = 0; attempt < 20; attempt++) {
-    const angle = secureRandom() * Math.PI * 2
-    const radius = MIN_R + secureRandom() * (MAX_R - MIN_R)
-    const x = Math.cos(angle) * radius
-    const z = Math.sin(angle) * radius
+    const c = Math.floor(secureRandom() * mazeData.cols)
+    const r = Math.floor(secureRandom() * mazeData.rows)
+    
+    // Convert to world pos
+    const x = offsetX + c * C + C / 2
+    const z = offsetZ + r * C + C / 2
 
     if (distance2D(px, pz, x, z) >= minDist) {
       // Ensure we don't spawn the enemy inside a wall!
